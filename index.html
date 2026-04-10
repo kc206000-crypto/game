@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Space Defender</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050510;
+            color: white;
+            font-family: 'Courier New', Courier, monospace;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+        }
+        .panel {
+            background: rgba(0, 20, 40, 0.7);
+            border: 2px solid #00d4ff;
+            padding: 15px;
+            border-radius: 8px;
+            backdrop-filter: blur(5px);
+            box-shadow: 0 0 15px rgba(0, 212, 255, 0.3);
+        }
+        .weapon-slot {
+            opacity: 0.5;
+            transition: all 0.2s;
+        }
+        .weapon-active {
+            opacity: 1;
+            color: #00d4ff;
+            text-shadow: 0 0 10px #00d4ff;
+            font-weight: bold;
+            transform: scale(1.05);
+        }
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            z-index: 50;
+        }
+        button {
+            background: transparent;
+            border: 2px solid #00d4ff;
+            color: #00d4ff;
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            font-family: inherit;
+            font-weight: bold;
+            cursor: pointer;
+            transition: all 0.3s;
+            border-radius: 5px;
+            text-transform: uppercase;
+        }
+        button:hover {
+            background: #00d4ff;
+            color: #000;
+            box-shadow: 0 0 20px #00d4ff;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Game Canvas -->
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- UI Layer -->
+    <div id="ui-layer">
+        <div class="flex justify-between items-start">
+            <div class="panel">
+                <div class="text-3xl font-bold mb-2">SCORE: <span id="score" class="text-yellow-400">0</span></div>
+                <div class="text-sm text-gray-400">Next Target: Boss at 2000 pts</div>
+            </div>
+            <div class="panel text-right">
+                <div class="text-sm text-gray-400 mb-2">WEAPONS (Press 1-3 to switch)</div>
+                <div id="wep-1" class="weapon-slot weapon-active">1: Rapid Laser</div>
+                <div id="wep-2" class="weapon-slot">2: Spread Cannon</div>
+                <div id="wep-3" class="weapon-slot">3: Heavy Plasma</div>
+            </div>
+        </div>
+        
+        <div class="text-center text-gray-500 text-sm">
+            WASD to Move | SPACE to Shoot
+        </div>
+    </div>
+
+    <!-- Start/Game Over Overlay -->
+    <div id="overlay">
+        <h1 id="title" class="text-6xl font-black mb-6 text-transparent bg-clip-text bg-gradient-to-r from-blue-400 to-purple-600 drop-shadow-[0_0_15px_rgba(0,212,255,0.8)] tracking-widest text-center">ALIEN SWARM</h1>
+        <p id="subtitle" class="text-xl text-gray-300 mb-10 max-w-lg text-center">Defend the sector. Eliminate the alien threat. Beware the mothership.</p>
+        <button id="startBtn">Initiate Combat</button>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // UI Elements
+    const uiScore = document.getElementById('score');
+    const overlay = document.getElementById('overlay');
+    const startBtn = document.getElementById('startBtn');
+    const title = document.getElementById('title');
+    const subtitle = document.getElementById('subtitle');
+
+    // Resize Canvas
+    function resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    // Game State
+    let state = {
+        active: false,
+        score: 0,
+        bossSpawned: false,
+        lastTime: 0,
+        alienSpawnTimer: 0
+    };
+
+    // Input Handling
+    const keys = { w: false, a: false, s: false, d: false, space: false };
+    
+    window.addEventListener('keydown', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = true;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = true;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = true;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = true;
+        if (e.code === 'Space') keys.space = true;
+        
+        // Weapon Switching
+        if (e.key === '1') player.switchWeapon(1);
+        if (e.key === '2') player.switchWeapon(2);
+        if (e.key === '3') player.switchWeapon(3);
+    });
+
+    window.addEventListener('keyup', (e) => {
+        if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.w = false;
+        if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.a = false;
+        if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.s = false;
+        if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.d = false;
+        if (e.code === 'Space') keys.space = false;
+    });
+
+    // --- ENTITIES ---
+
+    const player = {
+        x: 0, y: 0, width: 40, height: 40,
+        speed: 400, // pixels per second
+        weapon: 1,
+        lastShot: 0,
+        color: '#00d4ff',
+        
+        init() {
+            this.x = canvas.width / 2 - this.width / 2;
+            this.y = canvas.height - 100;
+            this.switchWeapon(1);
+        },
+
+        update(dt) {
+            if (keys.w && this.y > 0) this.y -= this.speed * dt;
+            if (keys.s && this.y < canvas.height - this.height) this.y += this.speed * dt;
+            if (keys.a && this.x > 0) this.x -= this.speed * dt;
+            if (keys.d && this.x < canvas.width - this.width) this.x += this.speed * dt;
+
+            if (keys.space) this.shoot();
+        },
+
+        draw() {
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = this.color;
+            ctx.fillStyle = this.color;
+            
+            // Ship Geometry
+            ctx.beginPath();
+            ctx.moveTo(this.x + this.width / 2, this.y); // Nose
+            ctx.lineTo(this.x + this.width, this.y + this.height); // Right wing
+            ctx.lineTo(this.x + this.width / 2, this.y + this.height - 10); // Engine indent
+            ctx.lineTo(this.x, this.y + this.height); // Left wing
+            ctx.closePath();
+            ctx.fill();
+
+            // Engine Glow
+            ctx.shadowColor = '#ff5500';
+            ctx.fillStyle = '#ffaa00';
+            ctx.beginPath();
+            ctx.arc(this.x + this.width/2, this.y + this.height, 5 + Math.random()*3, 0, Math.PI*2);
+            ctx.fill();
+            
+            ctx.shadowBlur = 0;
+        },
+
+        switchWeapon(type) {
+            this.weapon = type;
+            document.querySelectorAll('.weapon-slot').forEach(el => el.className = 'weapon-slot');
+            document.getElementById(`wep-${type}`).className = 'weapon-slot weapon-active';
+        },
+
+        shoot() {
+            const now = Date.now();
+            
+            // Weapon 1: Rapid Laser (Fast, low damage)
+            if (this.weapon === 1 && now - this.lastShot > 150) {
+                bullets.push(new Bullet(this.x + this.width/2, this.y, 0, 800, 1, '#00ff00'));
+                this.lastShot = now;
+            }
+            // Weapon 2: Spread Cannon (Medium, multi-shot)
+            else if (this.weapon === 2 && now - this.lastShot > 300) {
+                bullets.push(new Bullet(this.x + this.width/2, this.y, 0, 600, 1.5, '#ffff00'));
+                bullets.push(new Bullet(this.x + this.width/2, this.y, -15, 600, 1.5, '#ffff00'));
+                bullets.push(new Bullet(this.x + this.width/2, this.y, 15, 600, 1.5, '#ffff00'));
+                this.lastShot = now;
+            }
+            // Weapon 3: Heavy Plasma (Slow, piercing/high damage)
+            else if (this.weapon === 3 && now - this.lastShot > 600) {
+                bullets.push(new Bullet(this.x + this.width/2, this.y, 0, 500, 5, '#ff00ff', 10));
+                this.lastShot = now;
+            }
+        }
+    };
+
+    class Bullet {
+        constructor(x, y, angleDeg, speed, damage, color, radius = 4) {
+            this.x = x;
+            this.y = y;
+            this.angle = angleDeg * (Math.PI / 180);
+            this.speed = speed;
+            this.damage = damage;
+            this.color = color;
+            this.radius = radius;
+            this.active = true;
+        }
+
+        update(dt) {
+            this.x += Math.sin(this.angle) * this.speed * dt;
+            this.y -= Math.cos(this.angle) * this.speed * dt;
+            if (this.y < -50 || this.x < -50 || this.x > canvas.width + 50) this.active = false;
+        }
+
+        draw() {
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = this.color;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    class Alien {
+        constructor(isBoss = false) {
+            this.isBoss = isBoss;
+            this.width = isBoss ? 250 : 40;
+            this.height = isBoss ? 150 : 40;
+            this.x = Math.random() * (canvas.width - this.width);
+            this.y = -this.height;
+            this.hp = isBoss ? 150 : 1; // Boss takes 150 normal laser hits
+            this.maxHp = this.hp;
+            this.speed = isBoss ? 50 : 100 + Math.random() * 150;
+            this.active = true;
+            this.hoverOffset = Math.random() * Math.PI * 2;
+        }
+
+        update(dt) {
+            this.y += this.speed * dt;
+            
+            // Boss Movement Logic
+            if (this.isBoss) {
+                // Stop moving down after reaching top area
+                if (this.y > 100) this.y = 100;
+                // Move side to side
+                this.x += Math.sin(Date.now() / 1000 + this.hoverOffset) * 150 * dt;
+                
+                // Keep inside bounds
+                if (this.x < 0) this.x = 0;
+                if (this.x > canvas.width - this.width) this.x = canvas.width - this.width;
+            } else {
+                // Regular alien slight wobble
+                this.x += Math.sin(this.y / 50 + this.hoverOffset) * 50 * dt;
+            }
+
+            if (this.y > canvas.height + 50) this.active = false;
+        }
+
+        draw() {
+            ctx.shadowBlur = this.isBoss ? 20 : 5;
+            ctx.shadowColor = this.isBoss ? '#ff0000' : '#00ffaa';
+            ctx.fillStyle = this.isBoss ? '#8b0000' : '#006400';
+
+            // Draw Alien Shape
+            ctx.beginPath();
+            if (this.isBoss) {
+                // Boss Shape (UFO)
+                ctx.ellipse(this.x + this.width/2, this.y + this.height/2, this.width/2, this.height/3, 0, 0, Math.PI*2);
+                ctx.fill();
+                // Cockpit
+                ctx.fillStyle = 'rgba(255,100,100,0.8)';
+                ctx.beginPath();
+                ctx.arc(this.x + this.width/2, this.y + this.height/3, this.width/4, Math.PI, 0);
+                ctx.fill();
+                
+                // Boss Health Bar
+                ctx.fillStyle = '#330000';
+                ctx.fillRect(this.x, this.y - 20, this.width, 10);
+                ctx.fillStyle = '#ff0000';
+                ctx.fillRect(this.x, this.y - 20, this.width * (this.hp / this.maxHp), 10);
+            } else {
+                // Standard Alien Shape
+                ctx.moveTo(this.x, this.y);
+                ctx.lineTo(this.x + this.width, this.y);
+                ctx.lineTo(this.x + this.width/2, this.y + this.height);
+                ctx.closePath();
+                ctx.fill();
+            }
+            ctx.shadowBlur = 0;
+        }
+    }
+
+    class Particle {
+        constructor(x, y, color, size, speed) {
+            this.x = x; this.y = y;
+            this.vx = (Math.random() - 0.5) * speed;
+            this.vy = (Math.random() - 0.5) * speed;
+            this.color = color;
+            this.size = Math.random() * size + 2;
+            this.life = 1.0;
+            this.decay = Math.random() * 0.02 + 0.02;
+        }
+        update() {
+            this.x += this.vx;
+            this.y += this.vy;
+            this.life -= this.decay;
+        }
+        draw() {
+            ctx.globalAlpha = Math.max(0, this.life);
+            ctx.fillStyle = this.color;
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.size, 0, Math.PI*2);
+            ctx.fill();
+            ctx.globalAlpha = 1.0;
+        }
+    }
+
+    // Game Arrays
+    let bullets = [];
+    let aliens = [];
+    let particles = [];
+    let stars = [];
+
+    // Background Stars
+    for(let i=0; i<100; i++) {
+        stars.push({
+            x: Math.random() * 2000,
+            y: Math.random() * 2000,
+            speed: Math.random() * 50 + 10,
+            size: Math.random() * 2
+        });
+    }
+
+    // --- GAME LOGIC ---
+
+    function createExplosion(x, y, color, count, sizeMultiplier = 1) {
+        for(let i=0; i<count; i++) {
+            particles.push(new Particle(x, y, color, 5 * sizeMultiplier, 10 * sizeMultiplier));
+        }
+    }
+
+    function checkCollision(rect1, rect2) {
+        return (
+            rect1.x < rect2.x + rect2.width &&
+            rect1.x + rect1.width > rect2.x &&
+            rect1.y < rect2.y + rect2.height &&
+            rect1.y + rect1.height > rect2.y
+        );
+    }
+
+    function addScore(amount) {
+        state.score += amount;
+        uiScore.innerText = state.score;
+
+        // Spawn boss when score reaches 2000
+        if (state.score >= 2000 && !state.bossSpawned) {
+            aliens.push(new Alien(true));
+            state.bossSpawned = true;
+            // Clear standard aliens for dramatic effect
+            aliens = aliens.filter(a => a.isBoss);
+        }
+    }
+
+    function gameOver(win) {
+        state.active = false;
+        overlay.style.display = 'flex';
+        if (win) {
+            title.innerText = "VICTORY";
+            title.className = "text-6xl font-black mb-6 text-transparent bg-clip-text bg-gradient-to-r from-green-400 to-blue-500 tracking-widest text-center";
+            subtitle.innerText = `The Boss is destroyed! Final Score: ${state.score}`;
+            startBtn.innerText = "PLAY AGAIN";
+        } else {
+            title.innerText = "HULL BREACH";
+            title.className = "text-6xl font-black mb-6 text-transparent bg-clip-text bg-gradient-to-r from-red-500 to-red-800 tracking-widest text-center";
+            subtitle.innerText = `Your ship was destroyed. Final Score: ${state.score}`;
+            startBtn.innerText = "RESTART MISSION";
+        }
+    }
+
+    function update(dt) {
+        if (!state.active) return;
+
+        player.update(dt);
+
+        // Update Bullets
+        for (let i = bullets.length - 1; i >= 0; i--) {
+            bullets[i].update(dt);
+            if (!bullets[i].active) bullets.splice(i, 1);
+        }
+
+        // Alien Spawner
+        state.alienSpawnTimer += dt;
+        let spawnRate = 1.0 - Math.min(0.8, (state.score / 3000)); // Gets faster, caps at 0.2s
+        if (state.bossSpawned) spawnRate = 2.0; // Slow down spawns during boss fight
+
+        if (state.alienSpawnTimer > spawnRate && (!state.bossSpawned || Math.random() > 0.5)) {
+            aliens.push(new Alien(false));
+            state.alienSpawnTimer = 0;
+        }
+
+        // Update Aliens & Collisions
+        for (let i = aliens.length - 1; i >= 0; i--) {
+            let alien = aliens[i];
+            alien.update(dt);
+
+            // Alien hitting player
+            if (checkCollision(player, alien)) {
+                createExplosion(player.x + player.width/2, player.y + player.height/2, '#00d4ff', 50, 2);
+                gameOver(false);
+                return;
+            }
+
+            // Bullet hitting Alien
+            for (let j = bullets.length - 1; j >= 0; j--) {
+                let b = bullets[j];
+                // Simple point vs rect collision for bullets
+                if (b.x > alien.x && b.x < alien.x + alien.width &&
+                    b.y > alien.y && b.y < alien.y + alien.height) {
+                    
+                    alien.hp -= b.damage;
+                    b.active = false;
+                    createExplosion(b.x, b.y, b.color, 5, 0.5);
+
+                    if (alien.hp <= 0) {
+                        alien.active = false;
+                        if (alien.isBoss) {
+                            createExplosion(alien.x + alien.width/2, alien.y + alien.height/2, '#ff0000', 100, 5);
+                            addScore(5000); // Big bonus for boss
+                            gameOver(true); // Win condition
+                        } else {
+                            createExplosion(alien.x + alien.width/2, alien.y + alien.height/2, '#00ffaa', 15, 1);
+                            addScore(123); // EXACTLY +123 points as requested
+                        }
+                    }
+                    break; // Bullet consumed
+                }
+            }
+
+            if (!alien.active) aliens.splice(i, 1);
+        }
+
+        // Update Particles
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].update();
+            if (particles[i].life <= 0) particles.splice(i, 1);
+        }
+    }
+
+    function draw() {
+        // Clear background
+        ctx.fillStyle = '#050510';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Draw Stars
+        ctx.fillStyle = '#ffffff';
+        stars.forEach(star => {
+            star.y += star.speed * 0.016; // Approx dt
+            if(star.y > canvas.height) {
+                star.y = 0;
+                star.x = Math.random() * canvas.width;
+            }
+            ctx.globalAlpha = star.size / 2;
+            ctx.fillRect(star.x, star.y, star.size, star.size);
+        });
+        ctx.globalAlpha = 1.0;
+
+        if (state.active || particles.length > 0) {
+            bullets.forEach(b => b.draw());
+            aliens.forEach(a => a.draw());
+            if(state.active) player.draw();
+            particles.forEach(p => p.draw());
+        }
+    }
+
+    function gameLoop(timestamp) {
+        if (!state.lastTime) state.lastTime = timestamp;
+        const dt = (timestamp - state.lastTime) / 1000; // Delta time in seconds
+        state.lastTime = timestamp;
+
+        update(Math.min(dt, 0.1)); // Cap dt to prevent huge jumps if tab is inactive
+        draw();
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    // Initialization
+    startBtn.addEventListener('click', () => {
+        state.active = true;
+        state.score = 0;
+        state.bossSpawned = false;
+        uiScore.innerText = '0';
+        bullets = [];
+        aliens = [];
+        particles = [];
+        player.init();
+        overlay.style.display = 'none';
+        
+        // Reset inputs
+        keys.w = keys.a = keys.s = keys.d = keys.space = false;
+    });
+
+    // Start loop
+    requestAnimationFrame(gameLoop);
+
+</script>
+</body>
+</html>
